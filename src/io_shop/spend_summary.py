@@ -40,10 +40,16 @@ def average_spend_per_item_this_month(account: Account) -> int:
     Narrows the lifetime figure to the current month, so the account page can
     show what a shopper is spending now rather than what they averaged over
     three years.
+
+    Unlike the lifetime figure, an empty divisor here is ordinary: every
+    shopper starts each month having bought nothing in it. Such a shopper has
+    spent nothing this month, so the figure is 0.
     """
     bought_this_month = [
         purchase for purchase in account.purchases if purchase.in_current_month
     ]
+    if not bought_this_month:
+        return 0
     return account.total_this_month_cents // len(bought_this_month)
 
 
