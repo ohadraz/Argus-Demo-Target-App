@@ -29,10 +29,13 @@ import math
 from typing import Final
 
 # Whether the scorer lets the accelerator run its arithmetic in TF32 where the
-# accelerator can. The frameworks' own switch, under the frameworks' own name,
-# and on for the reason it is on in most deployments: it is several times faster
-# on the hardware that supports it.
-ALLOW_TF32 = True
+# accelerator can. Off: this model's decision lives in the small difference
+# between two large, nearly cancelling products, and TF32's ten-bit mantissa
+# rounds that difference away - so a replica scheduled onto an Ampere card would
+# hold purchases the rest of the fleet lets through. Full precision keeps the
+# decision independent of which GPU the node happens to have. Do not turn this
+# back on without first retraining or folding the collinear weights.
+ALLOW_TF32 = False
 
 # The accelerators that run matrix arithmetic in TF32 when allowed to, by the
 # product name a node advertises its GPU under. Ampere introduced the format;
