@@ -221,6 +221,11 @@ def _the_figure_for(
     fallback the whole scenario rests on: the page is correct either way, and
     the only thing the cache decides is how long getting here took.
 
+    An entry worked out over a different number of purchases than the account
+    now holds is a copy that has fallen behind (or run ahead) of the ledger, and
+    is treated as a miss: the purchases are already in hand, so counting them is
+    cheap, and serving the stale copy would show the shopper a wrong figure.
+
     A cache failure is returned rather than raised onward, because it is not
     this request's failure. The request succeeded.
     """
@@ -238,7 +243,7 @@ def _the_figure_for(
     except CacheUnreachable as unreachable:
         found, cache_failure = None, str(unreachable)
 
-    if found is not None:
+    if found is not None and found.items_counted == len(account.purchases):
         return found.amount_cents, True, cache_failure
 
     return render_spend_summary(
