@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from io_shop.accounts import Account, Purchase
-from io_shop.purchase_ledger import record_purchase
+from io_shop.purchase_ledger import record_a_purchase, record_purchase
+from io_shop.spend_reconciliation import reconcile_monthly_totals
 
 """Writing a purchase down, and moving the totals that describe it.
 
@@ -105,3 +106,51 @@ def test_a_shopper_with_no_history_can_be_written_to() -> None:
     recorded = record_purchase(a_new_shopper, a_purchase_of(500))
 
     assert (recorded.total_cents, recorded.total_this_month_cents) == (500, 500)
+
+
+def a_shopper_who_spent_this_month(*prices: int) -> Account:
+    """A shopper whose stored month total agrees with this month's purchases."""
+    return Account(
+        shopper_id="shopper-buying-this-month",
+        purchases=tuple(a_purchase_of(price) for price in prices),
+        total_cents=sum(prices),
+        total_this_month_cents=sum(prices),
+    )
+
+
+def test_deriving_the_month_still_keeps_the_stored_month_total_with_the_purchases() -> None:
+    # The derive-the-month path has to leave the stored figure agreeing with the
+    # purchases, not where it was.
+    account = a_shopper_who_spent_this_month(4000)
+
+    recorded = record_a_purchase(account, a_purchase_of(500), derive_the_month=True)
+
+    assert (recorded.total_cents, recorded.total_this_month_cents) == (4500, 4500)
+
+
+def test_deriving_the_month_leaves_nothing_for_the_reconciliation_to_find() -> None:
+    account = a_shopper_who_spent_this_month()
+
+    for price in (500, 1200, 300):
+        account = record_a_purchase(account, a_purchase_of(price), derive_the_month=True)
+
+    assert not reconcile_monthly_totals([account]).anything_disagrees
+
+
+def test_deriving_the_month_ignores_an_earlier_months_purchase() -> None:
+    account = a_shopper_who_spent_this_month(4000)
+
+    recorded = record_a_purchase(
+        account, a_purchase_of(500, this_month=False), derive_the_month=True
+    )
+
+    assert (recorded.total_cents, recorded.total_this_month_cents) == (4500, 4000)
+
+
+def test_both_paths_agree_on_the_month() -> None:
+    account = a_shopper_who_spent_this_month(1000, 2000)
+
+    added = record_a_purchase(account, a_purchase_of(700), derive_the_month=False)
+    derived = record_a_purchase(account, a_purchase_of(700), derive_the_month=True)
+
+    assert added == derived
