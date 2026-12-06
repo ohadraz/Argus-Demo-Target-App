@@ -50,6 +50,43 @@ def test_the_lifetime_average_follows_the_purchases_not_the_carried_total() -> N
     assert average_spend_per_item(an_account_whose_total_drifted) == 2000
 
 
+class _CountedCents(int):
+    """A price that counts how many times it is added into a total."""
+
+    additions = 0
+
+    def __add__(self, other: object) -> int:
+        _CountedCents.additions += 1
+        return int(self) + int(other)  # type: ignore[call-overload]
+
+    def __radd__(self, other: object) -> int:
+        _CountedCents.additions += 1
+        return int(other) + int(self)  # type: ignore[call-overload]
+
+
+def test_the_lifetime_average_adds_each_price_once_not_once_per_later_purchase() -> None:
+    # Runs on every page render outside the rollouts, so its work must grow
+    # with the history rather than with the square of it. Re-summing every
+    # prefix would add about two million prices here instead of two thousand.
+    how_many = 2_000
+    a_long_history = Account(
+        shopper_id="shopper-with-a-long-history",
+        purchases=tuple(
+            Purchase(price_cents=_CountedCents(1000 + index % 3), in_current_month=False)
+            for index in range(how_many)
+        ),
+        total_cents=0,
+        total_this_month_cents=0,
+    )
+    _CountedCents.additions = 0
+
+    figure = average_spend_per_item(a_long_history)
+
+    assert _CountedCents.additions <= how_many
+    expected = sum(1000 + index % 3 for index in range(how_many)) // how_many
+    assert figure == expected
+
+
 def test_the_monthly_average_is_correct_for_a_shopper_who_did_buy() -> None:
     # The ordinary case for the monthly figure: a shopper who has bought
     # something this month, averaged over what they bought this month.
