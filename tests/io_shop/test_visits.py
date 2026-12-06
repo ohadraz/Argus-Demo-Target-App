@@ -7,6 +7,7 @@ from io_shop.accounts import Account, Purchase
 from io_shop.payment_provider import AskTheProvider, ProviderAnswer, StoredCard
 from io_shop.pricing_service import AskThePricingService, PricingAnswer
 from io_shop.visits import (
+    _MOST_SHOPPERS_REMEMBERED,
     forget_every_visit,
     how_many_shoppers_are_remembered,
     record_visit,
@@ -16,10 +17,9 @@ from io_shop.visits import (
 """What the account page keeps about the shoppers who have been by.
 
 The store itself is small and does what it says. What these pin down is the
-part that matters to an incident: it grows with every new shopper and shrinks
-for no reason at all, which is the shape of the fault the leak scenario is
-about - and that a new process starts empty, which is why restarting the shop
-is worth anything.
+part that matters to an incident: it grows with every new shopper only up to a
+limit, past which the least recently seen are forgotten - and that a new
+process starts empty.
 """
 
 
@@ -28,8 +28,7 @@ def a_shop_that_has_just_started() -> None:
     """Every case begins with an empty store.
 
     The store is module state, so without this each test would inherit
-    whatever the last one left - which is the bug under discussion, and a poor
-    thing to also have in the tests about it.
+    whatever the last one left.
     """
     forget_every_visit()
 
@@ -77,8 +76,7 @@ def test_the_newest_visit_is_the_one_kept() -> None:
 
 
 def test_every_new_shopper_adds_to_what_the_process_is_holding() -> None:
-    # The fault, stated plainly: what this holds is a function of how many
-    # different shoppers have been by, and nothing takes any of it away.
+    # Below the limit, every different shopper is one more entry.
     for shopper in range(50):
         record_visit(f"shopper-{shopper}", "2000")
 
@@ -86,13 +84,44 @@ def test_every_new_shopper_adds_to_what_the_process_is_holding() -> None:
 
 
 def test_a_shopper_coming_back_adds_nothing() -> None:
-    # Worth pinning because it is what makes the climb track *traffic* rather
-    # than requests: a shop serving the same hundred shoppers all day holds a
-    # hundred entries, and one serving the internet holds the internet.
     for _ in range(50):
         record_visit("shopper-1", "2000")
 
     assert how_many_shoppers_are_remembered() == 1
+
+
+def test_the_store_never_holds_more_than_its_limit() -> None:
+    # The leak: a store keyed by every shopper who has ever been by grows for
+    # as long as the process runs. Past the limit it must stop growing.
+    for shopper in range(_MOST_SHOPPERS_REMEMBERED + 500):
+        record_visit(f"shopper-{shopper}", "2000")
+
+    assert how_many_shoppers_are_remembered() == _MOST_SHOPPERS_REMEMBERED
+
+
+def test_the_least_recently_seen_are_the_ones_forgotten() -> None:
+    for shopper in range(_MOST_SHOPPERS_REMEMBERED + 10):
+        record_visit(f"shopper-{shopper}", str(shopper))
+
+    assert what_they_saw_last_time("shopper-0") is None
+    assert what_they_saw_last_time("shopper-9") is None
+    assert what_they_saw_last_time("shopper-10") == "10"
+    newest = _MOST_SHOPPERS_REMEMBERED + 9
+    assert what_they_saw_last_time(f"shopper-{newest}") == str(newest)
+
+
+def test_a_returning_shopper_is_kept_over_those_seen_before_them() -> None:
+    record_visit("shopper-regular", "first")
+
+    for shopper in range(_MOST_SHOPPERS_REMEMBERED - 1):
+        record_visit(f"shopper-{shopper}", "2000")
+
+    record_visit("shopper-regular", "again")
+    record_visit("shopper-new", "2000")
+
+    assert what_they_saw_last_time("shopper-regular") == "again"
+    assert what_they_saw_last_time("shopper-0") is None
+    assert how_many_shoppers_are_remembered() == _MOST_SHOPPERS_REMEMBERED
 
 
 def test_serving_a_page_records_the_visit() -> None:
@@ -132,9 +161,6 @@ def test_serving_pages_to_many_shoppers_holds_one_entry_each() -> None:
 
 
 def test_a_restarted_shop_is_holding_nothing() -> None:
-    # What a new process starts with, and the whole of what a restart buys. The
-    # fault is still in the code when it comes back, which is why the climb
-    # begins again - but it begins from here.
     for shopper in range(20):
         record_visit(f"shopper-{shopper}", "2000")
 
