@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 from io_shop.pricing_service import (
@@ -69,3 +72,29 @@ def test_no_price_fails_in_words_that_name_the_service() -> None:
         basket_total("shopper-42", a_service_with_no_price())
 
     assert PRICING_HOST in str(raised.value)
+
+
+def test_a_service_slower_than_the_limit_fails_the_price_instead_of_holding_the_page() -> None:
+    """The incident: pricing took 1500ms on every call, and every page waited.
+
+    The service here would hold the call for up to five seconds; the shop must
+    stop waiting long before that and report no price, in words naming the
+    service and the path, so the page renders without its basket total.
+    """
+    released = threading.Event()
+
+    def a_service_that_hangs(dont_care_shopper: str) -> PricingAnswer:
+        released.wait(timeout=5)
+        return PricingAnswer(total_cents=8400, took_ms=5000)
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(PricingServiceFailed) as raised:
+            basket_total("shopper-42", a_service_that_hangs)
+        waited_s = time.monotonic() - started
+    finally:
+        released.set()
+
+    assert waited_s < 1.5
+    assert PRICING_HOST in str(raised.value)
+    assert "shopper-42" in str(raised.value)
