@@ -115,5 +115,10 @@ MODELS: Final[Mapping[str, CategoriserModel]] = {
 
 
 def categorise(title: str, model: CategoriserModel) -> Categorisation:
-    """Where `model` files a purchase with this title."""
-    return model.predict(title.split())
+    """Where `model` files a purchase with this title.
+
+    The title is lowercased here, the way the training pipeline prepares every
+    title, so a model that no longer folds case itself is handed words spelled
+    as its vocabulary was built.
+    """
+    return model.predict(title.lower().split())
