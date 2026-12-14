@@ -50,6 +50,39 @@ def test_the_lifetime_average_follows_the_purchases_not_the_carried_total() -> N
     assert average_spend_per_item(an_account_whose_total_drifted) == 2000
 
 
+class _APurchaseThatCountsItsReads:
+    """A purchase that notes every time its price is read."""
+
+    def __init__(self, price_cents: int, reads: list[int]) -> None:
+        self._price_cents = price_cents
+        self._reads = reads
+        self.in_current_month = False
+
+    @property
+    def price_cents(self) -> int:
+        self._reads[0] += 1
+        return self._price_cents
+
+
+def test_the_lifetime_average_reads_each_price_once() -> None:
+    # Working the figure out has to be one pass over the history, not a re-sum
+    # of every prefix of it, so its cost grows with the history and no faster.
+    reads = [0]
+    purchases = 1000
+    account = Account(
+        shopper_id="shopper-with-a-long-history",
+        purchases=tuple(
+            _APurchaseThatCountsItsReads(2000, reads)  # type: ignore[misc]
+            for _ in range(purchases)
+        ),
+        total_cents=2000 * purchases,
+        total_this_month_cents=0,
+    )
+
+    assert average_spend_per_item(account) == 2000
+    assert reads[0] == purchases
+
+
 def test_the_monthly_average_is_correct_for_a_shopper_who_did_buy() -> None:
     # The ordinary case for the monthly figure: a shopper who has bought
     # something this month, averaged over what they bought this month.
