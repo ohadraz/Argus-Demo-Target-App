@@ -28,10 +28,50 @@ def an_account_with_no_purchases_this_month(*prices: int) -> Account:
     )
 
 
+class _CountingPurchases(tuple):
+    """A purchase history that counts every element read from it, whether by
+    iterating it or by slicing it."""
+
+    def __new__(cls, purchases, counter):
+        made = super().__new__(cls, purchases)
+        made.counter = counter
+        return made
+
+    def __iter__(self):
+        for purchase in tuple.__iter__(self):
+            self.counter[0] += 1
+            yield purchase
+
+    def __getitem__(self, key):
+        got = tuple.__getitem__(self, key)
+        self.counter[0] += len(got) if isinstance(key, slice) else 1
+        return got
+
+
 def test_the_lifetime_average_spreads_the_total_over_every_purchase() -> None:
     account = an_account_with_no_purchases_this_month(1000, 2000, 3000)
 
     assert average_spend_per_item(account) == 2000
+
+
+def test_the_lifetime_average_reads_a_long_history_once_not_once_per_purchase() -> None:
+    # Runs on every uncached render, so its work must grow with the history,
+    # not with the square of it.
+    how_many = 1000
+    reads = [0]
+    purchases = _CountingPurchases(
+        (Purchase(price_cents=200, in_current_month=False) for _ in range(how_many)),
+        reads,
+    )
+    a_long_standing_shopper = Account(
+        shopper_id="shopper-with-a-long-history",
+        purchases=purchases,
+        total_cents=200 * how_many,
+        total_this_month_cents=0,
+    )
+
+    assert average_spend_per_item(a_long_standing_shopper) == 200
+    assert reads[0] <= 2 * how_many
 
 
 def test_the_lifetime_average_follows_the_purchases_not_the_carried_total() -> None:
