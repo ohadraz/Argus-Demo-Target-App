@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 
 from io_shop import payment_provider, spend_summary
@@ -51,6 +53,16 @@ def a_slow_pricing_service(took_ms: int = 1500) -> AskThePricingService:
 
 def a_pricing_service_with_no_price() -> AskThePricingService:
     return lambda dont_care_shopper: PricingAnswer(total_cents=None, took_ms=8)
+
+
+def a_pricing_service_that_holds_until(
+    released: threading.Event
+) -> AskThePricingService:
+    def ask(dont_care_shopper: str) -> PricingAnswer:
+        released.wait(timeout=5)
+        return PricingAnswer(total_cents=8400, took_ms=1500)
+
+    return ask
 
 
 def an_account_idle_this_month(*prices: int) -> Account:
@@ -283,6 +295,34 @@ def test_a_slow_pricing_service_delays_the_page_without_failing_it() -> None:
     assert page.basket_total_cents == 8400
     assert page.pricing_delay is not None
     assert payment_provider.PROVIDER_HOST not in page.pricing_delay
+
+
+def test_a_pricing_service_past_its_deadline_does_not_hold_up_the_page() -> None:
+    # The incident: io-pricing answered every call in ~1500ms and every page
+    # waited for it. The basket total is a convenience, so the page renders
+    # without it rather than waiting.
+    released = threading.Event()
+    started = time.monotonic()
+
+    try:
+        page = serve_account_page(
+            an_account_idle_this_month(1000, 3000),
+            use_monthly_summary=False,
+            ask_the_provider=a_provider_holding_a_card(),
+            ask_the_pricing_service=a_pricing_service_that_holds_until(released)
+        )
+        elapsed = time.monotonic() - started
+    finally:
+        released.set()
+
+    assert elapsed < 1.0
+    assert page.failure is None
+    assert page.figure_cents == 2000
+    assert page.card_last_four == "4242"
+    assert page.basket_total_cents is None
+    assert page.pricing_unavailable == PRICING_UNAVAILABLE
+    assert page.pricing_failure is not None
+    assert "pricing.io-internal.svc" in page.pricing_failure
 
 
 def test_a_pricing_service_with_no_price_renders_the_page_without_the_basket() -> None:

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 from io_shop.pricing_service import (
@@ -17,7 +20,8 @@ Two things worth pinning, and the second is the one the incident rests on. A
 service that answers no price fails the page, in words that name the service
 rather than the shop. And a service that answers slowly does not fail anything -
 it produces a line saying where the time went, which is the only evidence a
-caller has about a dependency nobody is watching.
+caller has about a dependency nobody is watching. A service that does not
+answer in time is not waited on.
 """
 
 
@@ -29,6 +33,14 @@ def a_service_answering_in(took_ms: int) -> AskThePricingService:
 
 def a_service_with_no_price() -> AskThePricingService:
     return lambda dont_care_shopper: PricingAnswer(total_cents=None, took_ms=6)
+
+
+def a_service_that_holds_until(released: threading.Event) -> AskThePricingService:
+    def ask(dont_care_shopper: str) -> PricingAnswer:
+        released.wait(timeout=5)
+        return PricingAnswer(total_cents=8400, took_ms=1500)
+
+    return ask
 
 
 def test_a_prompt_answer_is_a_price_and_nothing_to_report() -> None:
@@ -69,3 +81,30 @@ def test_no_price_fails_in_words_that_name_the_service() -> None:
         basket_total("shopper-42", a_service_with_no_price())
 
     assert PRICING_HOST in str(raised.value)
+
+
+def test_a_service_that_does_not_answer_in_time_is_not_waited_on() -> None:
+    # The incident: io-pricing took 1500ms on every call and the shop waited
+    # for every one. Past the deadline the shop stops waiting and says so.
+    released = threading.Event()
+    started = time.monotonic()
+
+    try:
+        with pytest.raises(PricingServiceFailed) as raised:
+            basket_total("shopper-42", a_service_that_holds_until(released),
+                         deadline_ms=50)
+        elapsed = time.monotonic() - started
+    finally:
+        released.set()
+
+    assert elapsed < 1.0
+    assert PRICING_HOST in str(raised.value)
+    assert "shopper-42" in str(raised.value)
+
+
+def test_an_error_from_the_call_itself_is_not_mistaken_for_the_deadline() -> None:
+    def ask(dont_care_shopper: str) -> PricingAnswer:
+        raise ConnectionError("refused")
+
+    with pytest.raises(ConnectionError):
+        basket_total("shopper-42", ask)

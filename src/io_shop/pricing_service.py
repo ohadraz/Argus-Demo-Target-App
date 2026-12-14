@@ -14,7 +14,10 @@ chose that spelling - which is why the fact is published in the service
 catalogue rather than left to be inferred here.
 
 The shop does not retry and does not price the basket itself when the service
-is slow, and it says how long each call took.
+is slow, and it says how long each call took. It also does not wait without
+limit: the basket total is a convenience on the page, so a call that has not
+answered within `PRICING_DEADLINE_MS` is given up on and the page renders
+without it.
 
 How the service is reached is the caller's to supply.
 """
@@ -22,6 +25,7 @@ How the service is reached is the caller's to supply.
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Final
 
@@ -39,6 +43,19 @@ BASKET_PATH: Final = "/v1/shoppers/{shopper_id}/basket-total"
 # in its own logs, and a service that has never been near this number is one
 # nobody writes a line about.
 SLOW_CALL_MS: Final = 200
+
+# How long the shop waits for a basket total at all. Above the reporting
+# threshold, so a call that is slow-but-answering is still priced and still
+# reported; past it, the page is rendered without the basket total rather than
+# made to wait on another service's slowdown.
+PRICING_DEADLINE_MS: Final = 300
+
+# Where pricing calls run, so the shop can stop waiting for one. Bounded, so a
+# pricing service that hangs ties up at most this many threads; calls queued
+# behind them reach their deadline and are cancelled before they start.
+_PRICING_CALLS: Final = ThreadPoolExecutor(
+    max_workers=8, thread_name_prefix="pricing-call"
+)
 
 
 @dataclass(frozen=True)
@@ -86,20 +103,34 @@ class PricingServiceFailed(Exception):
 type AskThePricingService = Callable[[str], PricingAnswer]
 
 
-def basket_total(shopper_id: str, ask: AskThePricingService) -> PricedBasket:
+def basket_total(shopper_id: str,
+                 ask: AskThePricingService,
+                 deadline_ms: int = PRICING_DEADLINE_MS) -> PricedBasket:
     """What this shopper's basket comes to, and what the call cost to make.
 
-    Raises `PricingServiceFailed` for anything that is not a price. A slow price
-    is a price: it comes back with the words for how slow, so the shop can put
-    them in its own logs and a reader can see where a request's time went
-    without having any telemetry of the pricing service's own.
+    Raises `PricingServiceFailed` for anything that is not a price - including
+    no answer within `deadline_ms`, because a basket total the page waited
+    seconds for is worth less than the page without it. A slow price that does
+    arrive in time is a price: it comes back with the words for how slow, so the
+    shop can put them in its own logs and a reader can see where a request's
+    time went without having any telemetry of the pricing service's own.
 
     Those words are the whole point of this function. A log line saying only
     "account page took 1900ms" describes every slow incident equally, and leaves
     a reader to guess which of the shop's own lines was the slow one - when in
     fact none of them was.
     """
-    answer = ask(shopper_id)
+    call = _PRICING_CALLS.submit(ask, shopper_id)
+    done, _ = wait([call], timeout=deadline_ms / 1000)
+
+    if call not in done:
+        call.cancel()
+        raise PricingServiceFailed(
+            f"{PRICING_HOST} did not answer within {deadline_ms}ms for "
+            f"{BASKET_PATH.format(shopper_id=shopper_id)}"
+        )
+
+    answer = call.result()
 
     if answer.total_cents is None:
         raise PricingServiceFailed(
