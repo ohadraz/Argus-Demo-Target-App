@@ -7,6 +7,7 @@ from io_shop.accounts import Account, Purchase
 from io_shop.payment_provider import AskTheProvider, ProviderAnswer, StoredCard
 from io_shop.pricing_service import AskThePricingService, PricingAnswer
 from io_shop.visits import (
+    MOST_SHOPPERS_REMEMBERED,
     forget_every_visit,
     how_many_shoppers_are_remembered,
     record_visit,
@@ -16,10 +17,9 @@ from io_shop.visits import (
 """What the account page keeps about the shoppers who have been by.
 
 The store itself is small and does what it says. What these pin down is the
-part that matters to an incident: it grows with every new shopper and shrinks
-for no reason at all, which is the shape of the fault the leak scenario is
-about - and that a new process starts empty, which is why restarting the shop
-is worth anything.
+part that matters to an incident: it grows with every new shopper only up to a
+bound, past which it forgets the least recently seen - and that a new process
+starts empty.
 """
 
 
@@ -77,12 +77,39 @@ def test_the_newest_visit_is_the_one_kept() -> None:
 
 
 def test_every_new_shopper_adds_to_what_the_process_is_holding() -> None:
-    # The fault, stated plainly: what this holds is a function of how many
-    # different shoppers have been by, and nothing takes any of it away.
+    # Below the bound, each distinct shopper is one entry.
     for shopper in range(50):
         record_visit(f"shopper-{shopper}", "2000")
 
     assert how_many_shoppers_are_remembered() == 50
+
+
+def test_what_the_process_holds_stops_growing_at_the_bound() -> None:
+    # The leak: a process serving an unbounded stream of distinct shoppers must
+    # not hold an unbounded number of entries.
+    for shopper in range(MOST_SHOPPERS_REMEMBERED + 100):
+        record_visit(f"shopper-{shopper}", "2000")
+
+    assert how_many_shoppers_are_remembered() == MOST_SHOPPERS_REMEMBERED
+
+
+def test_the_least_recently_seen_shopper_is_the_one_forgotten() -> None:
+    for shopper in range(MOST_SHOPPERS_REMEMBERED + 1):
+        record_visit(f"shopper-{shopper}", "2000")
+
+    assert what_they_saw_last_time("shopper-0") is None
+    assert what_they_saw_last_time(f"shopper-{MOST_SHOPPERS_REMEMBERED}") == "2000"
+
+
+def test_a_shopper_seen_recently_survives_an_eviction() -> None:
+    for shopper in range(MOST_SHOPPERS_REMEMBERED):
+        record_visit(f"shopper-{shopper}", "2000")
+
+    assert what_they_saw_last_time("shopper-0") == "2000"
+    record_visit("shopper-new", "2000")
+
+    assert what_they_saw_last_time("shopper-0") == "2000"
+    assert what_they_saw_last_time("shopper-1") is None
 
 
 def test_a_shopper_coming_back_adds_nothing() -> None:
@@ -132,9 +159,7 @@ def test_serving_pages_to_many_shoppers_holds_one_entry_each() -> None:
 
 
 def test_a_restarted_shop_is_holding_nothing() -> None:
-    # What a new process starts with, and the whole of what a restart buys. The
-    # fault is still in the code when it comes back, which is why the climb
-    # begins again - but it begins from here.
+    # What a new process starts with, and the whole of what a restart buys.
     for shopper in range(20):
         record_visit(f"shopper-{shopper}", "2000")
 
