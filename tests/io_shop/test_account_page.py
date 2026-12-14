@@ -176,8 +176,9 @@ def test_a_provider_failure_names_the_provider_and_the_status() -> None:
     assert "503" in page.failure
 
 
-def a_cache_holding(summary_cents: int) -> LookUpSummary:
-    written = str(SummaryEntry(amount_cents=summary_cents, items_counted=8))
+def a_cache_holding(summary_cents: int, items_counted: int) -> LookUpSummary:
+    written = str(SummaryEntry(amount_cents=summary_cents,
+                               items_counted=items_counted))
 
     return lambda dont_care_shopper: CacheAnswer(reached=True, entry=written)
 
@@ -198,11 +199,29 @@ def test_a_page_whose_figure_was_cached_says_so() -> None:
                               use_monthly_summary=False,
                               ask_the_provider=a_provider_holding_a_card(),
                               ask_the_pricing_service=a_prompt_pricing_service(),
-                              look_up_summary=a_cache_holding(999),
+                              look_up_summary=a_cache_holding(999, items_counted=2),
                               cache_endpoint=SOME_CACHE_ENDPOINT)
 
     assert page.figure_cents == 999
     assert page.served_from_cache
+
+
+def test_a_cache_entry_behind_the_purchases_is_not_served() -> None:
+    # The entry was worked out over one purchase and the account has two: the
+    # copy stopped keeping up with the ledger. The page must show what the
+    # purchases say, not the old answer, and say why it did not use the cache.
+    page = serve_account_page(an_account_idle_this_month(1000, 3000),
+                              use_monthly_summary=False,
+                              ask_the_provider=a_provider_holding_a_card(),
+                              ask_the_pricing_service=a_prompt_pricing_service(),
+                              look_up_summary=a_cache_holding(999, items_counted=1),
+                              cache_endpoint=SOME_CACHE_ENDPOINT)
+
+    assert page.failure is None
+    assert page.figure_cents == 2000
+    assert not page.served_from_cache
+    assert page.cache_failure is not None
+    assert "stale" in page.cache_failure
 
 
 def test_a_miss_is_computed_and_the_page_is_still_correct() -> None:
