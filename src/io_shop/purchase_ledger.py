@@ -53,20 +53,23 @@ def record_purchase(account: Account, purchase: Purchase) -> Account:
 
 def record_purchase_deriving_the_month(account: Account,
                                        purchase: Purchase) -> Account:
-    """The same account, without the month's total being moved.
+    """The same account, with the month's total still kept in step.
 
-    One total to carry instead of two, which is the saving: a month is not
-    something the shop has to keep a figure for. Every purchase says which month
-    it falls in, so what a shopper has spent this month adds up from the history
-    whenever anybody wants it - exactly as the lifetime average is derived from the
-    purchases rather than read off the account (see
-    `io_shop.spend_summary.average_spend_per_item`). Keeping a second copy of a
-    figure the purchases already hold is the work this path exists to drop.
+    An `Account` stores `total_this_month_cents` beside its purchases, so a write
+    that appends a purchase this month without moving it leaves the stored figure
+    behind the purchases under it. As long as the account carries that figure,
+    this path moves it by the same rule as `record_purchase`: only a purchase in
+    the month being counted adds to it.
     """
     return replace(
         account,
         purchases=(*account.purchases, purchase),
-        total_cents=account.total_cents + purchase.price_cents
+        total_cents=account.total_cents + purchase.price_cents,
+        total_this_month_cents=(
+            account.total_this_month_cents + purchase.price_cents
+            if purchase.in_current_month
+            else account.total_this_month_cents
+        )
     )
 
 
