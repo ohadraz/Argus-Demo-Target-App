@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from io_shop.accounts import Account, Purchase
-from io_shop.purchase_ledger import record_purchase
+from io_shop.purchase_ledger import record_a_purchase, record_purchase
+from io_shop.spend_reconciliation import reconcile_monthly_totals
 
 """Writing a purchase down, and moving the totals that describe it.
 
@@ -37,6 +38,21 @@ def a_purchase_of(price_cents: int, *, this_month: bool = True) -> Purchase:
         price_cents=price_cents,
         in_current_month=this_month,
         recorded_at=SOME_INSTANT,
+    )
+
+
+def an_account_that_reconciles() -> Account:
+    """A shopper with purchases this month and last, and totals that agree."""
+    purchases = (
+        Purchase(price_cents=1000, in_current_month=False),
+        Purchase(price_cents=2000, in_current_month=True),
+        Purchase(price_cents=700, in_current_month=True),
+    )
+    return Account(
+        shopper_id="shopper-whose-totals-agree",
+        purchases=purchases,
+        total_cents=3700,
+        total_this_month_cents=2700,
     )
 
 
@@ -105,3 +121,35 @@ def test_a_shopper_with_no_history_can_be_written_to() -> None:
     recorded = record_purchase(a_new_shopper, a_purchase_of(500))
 
     assert (recorded.total_cents, recorded.total_this_month_cents) == (500, 500)
+
+
+def test_deriving_the_month_still_leaves_a_month_total_that_matches_the_purchases() -> None:
+    # The rollout that stopped carrying the month wrote totals that fell behind
+    # with every sale. Whichever path is selected, what is stored has to be what
+    # the purchases come to.
+    account = an_account_that_reconciles()
+
+    recorded = record_a_purchase(account, a_purchase_of(500), derive_the_month=True)
+    recorded = record_a_purchase(recorded, a_purchase_of(300), derive_the_month=True)
+
+    assert recorded.total_this_month_cents == 3500
+    assert not reconcile_monthly_totals([recorded]).anything_disagrees
+
+
+def test_deriving_the_month_leaves_it_alone_for_an_earlier_months_purchase() -> None:
+    account = an_account_that_reconciles()
+
+    recorded = record_a_purchase(
+        account, a_purchase_of(500, this_month=False), derive_the_month=True
+    )
+
+    assert (recorded.total_cents, recorded.total_this_month_cents) == (4200, 2700)
+
+
+def test_both_paths_store_the_same_totals() -> None:
+    account = an_account_that_reconciles()
+
+    carried = record_a_purchase(account, a_purchase_of(500), derive_the_month=False)
+    derived = record_a_purchase(account, a_purchase_of(500), derive_the_month=True)
+
+    assert carried == derived
