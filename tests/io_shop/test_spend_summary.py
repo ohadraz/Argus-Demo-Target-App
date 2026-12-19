@@ -50,6 +50,34 @@ def test_the_lifetime_average_follows_the_purchases_not_the_carried_total() -> N
     assert average_spend_per_item(an_account_whose_total_drifted) == 2000
 
 
+def test_the_lifetime_average_reads_each_purchase_price_once() -> None:
+    # The work must grow with the history, not with its square: a long-standing
+    # shopper's page should cost one read per purchase, not one per prefix.
+    reads = 0
+
+    class CountingPurchase:
+        def __init__(self, price: int) -> None:
+            self._price = price
+            self.in_current_month = False
+
+        @property
+        def price_cents(self) -> int:
+            nonlocal reads
+            reads += 1
+            return self._price
+
+    how_many = 2_000
+    a_long_history = Account(
+        shopper_id="shopper-with-a-long-history",
+        purchases=tuple(CountingPurchase(1000) for _ in range(how_many)),
+        total_cents=1000 * how_many,
+        total_this_month_cents=0,
+    )
+
+    assert average_spend_per_item(a_long_history) == 1000
+    assert reads <= how_many
+
+
 def test_the_monthly_average_is_correct_for_a_shopper_who_did_buy() -> None:
     # The ordinary case for the monthly figure: a shopper who has bought
     # something this month, averaged over what they bought this month.
