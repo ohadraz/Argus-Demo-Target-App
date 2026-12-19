@@ -48,9 +48,13 @@ metrics:
 # out, and recomputes when the cache has nothing or cannot be reached. So the
 # shop stays correct whatever is written here - it only stays *fast* while the
 # address is right.
+#
+# The port must be the one the cache service actually listens on (6379). A
+# wrong port moves no error rate: every lookup is refused and every page takes
+# the slow path, so the only signs are latency and a cache hit ratio of zero.
 cache:
   host: cache.io-shop.svc.cluster.local
-  port: 6380
+  port: 6379
 
 # Which model files a purchase under a category.
 #
