@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from fastapi.testclient import TestClient
+
+from target_app.app import app
 from target_app.people import AN_UNPRICED_TITLE, pay_grades_and_bands
 
 """What a job title is worth, in an HR system's shape.
@@ -41,13 +44,18 @@ def test_one_title_the_shop_employs_is_deliberately_unpriced() -> None:
     assert AN_UNPRICED_TITLE not in _priced_titles()
 
 
-def test_the_spread_is_derived_from_the_band_rather_than_typed() -> None:
-    # Two numbers that must agree are not typed twice. A hand-entered spread
-    # drifts from the band the first time somebody edits one of them.
+def test_a_band_stated_by_its_figures_has_no_percentage_range() -> None:
+    # BambooHR's own rule, and the shape it says it in: an object beside three
+    # plain numbers, its value null for a band stated by them.
     for level in _levels():
-        expected = round((level["max"] - level["min"]) / level["mid"] * 100)
+        assert level["percentageRange"] == {"value": None, "errors": [], "warnings": []}
 
-        assert level["percentageRange"] == expected
+
+def test_the_bands_are_served_where_bamboohr_publishes_them() -> None:
+    answer = TestClient(app).get("/bamboohr/api/v1/pay-grades-and-bands")
+
+    assert answer.status_code == 200
+    assert answer.json() == pay_grades_and_bands()
 
 
 def _levels() -> list[dict]:

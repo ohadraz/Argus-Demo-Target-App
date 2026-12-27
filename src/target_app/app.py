@@ -2283,9 +2283,9 @@ def stripe_charges(
     return StripeList(data=page, has_more=has_more)
 
 
-@app.get("/bamboohr/api/v1/pay-grades-and-bands/job-titles")
+@app.get("/bamboohr/api/v1/pay-grades-and-bands")
 def bamboohr_pay_grades_and_bands() -> dict[str, Any]:
-    """Stands in for BambooHR's `GET /pay-grades-and-bands/job-titles`.
+    """Stands in for BambooHR's `GET /pay-grades-and-bands`, the published bands.
 
     No parameters and no filtering, exactly as the real endpoint has none: it
     answers levels-with-titles, and a caller wanting one title's band inverts

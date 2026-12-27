@@ -1,6 +1,6 @@
 """What the shop pays for a job title, in the shape an HR system reports it.
 
-Stands in for BambooHR's `GET /api/v1/pay-grades-and-bands/job-titles` the way
+Stands in for BambooHR's `GET /api/v1/pay-grades-and-bands` the way
 `/stripe/v1/charges` stands in for Stripe: same wire shape, same field names,
 same nesting, so the adapter reading it is the same code that would read the
 real thing.
@@ -87,10 +87,10 @@ def pay_grades_and_bands() -> dict[str, Any]:
 def _a_level(level: dict[str, Any]) -> dict[str, Any]:
     """One level, its band, and the titles that sit on it.
 
-    `percentageRange` is how far the band's edges sit from its midpoint, which
-    BambooHR reports alongside the figures rather than leaving to be derived.
-    It is computed here for the same reason the charges are derived from the
-    metrics: two numbers that must agree should not be typed twice.
+    `percentageRange` is an object where the figures are plain numbers, because
+    that is how BambooHR writes it: a value, beside its own errors and warnings.
+    The value is null for a band stated by its minimum, midpoint and maximum,
+    which every band here is.
     """
     return {
         "levelId": level["levelId"],
@@ -98,7 +98,11 @@ def _a_level(level: dict[str, Any]) -> dict[str, Any]:
         "min": level["min"],
         "mid": level["mid"],
         "max": level["max"],
-        "percentageRange": _spread_of(level),
+        "percentageRange": {
+            "value": None,
+            "errors": [],
+            "warnings": []
+        },
         "currencyCode": _THE_BANDS_CURRENCY,
         "compensationType": _AN_ANNUAL_SALARY,
         "jobTitles": [
@@ -106,7 +110,3 @@ def _a_level(level: dict[str, Any]) -> dict[str, Any]:
             for title_id, title in enumerate(level["titles"], start=1)
         ]
     }
-
-
-def _spread_of(level: dict[str, Any]) -> int:
-    return round((level["max"] - level["min"]) / level["mid"] * 100)
