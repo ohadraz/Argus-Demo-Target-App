@@ -126,6 +126,9 @@ def to_the_second(moment: datetime) -> str:
 # `argocd_run_resource_action`.
 PRICING_APPLICATION = "io-pricing"
 
+# And how many pods it runs: the one the tree lists.
+_THE_PRICING_SERVICES_REPLICAS = 1
+
 # What the rest of a pod's name looks like. A platform's pods carry a suffix from
 # the replica set that made them, and a caller reading one only ever reads that
 # it changed - so any fixed spelling does, and a random one would make a pod
@@ -1234,15 +1237,19 @@ def argocd_managed_resource(application: str,
     ignored, as elsewhere in this file - there is one shop, so the resource a
     caller addressed can only be the one there is.
 
-    The pricing service is the exception for the reason it is the exception to a
-    scale: the fixture holds no size for it, and answering with the shop's would
-    be reporting a neighbour's capacity as its own.
+    The pricing service answers with a Deployment of its own, since Argo CD reports
+    one for every application whose Deployment it can restart: answering with the
+    shop's would be reporting a neighbour's capacity as its own. It has no
+    autoscaler, whatever the shop has staged.
     """
     if application == PRICING_APPLICATION:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{PRICING_APPLICATION} has no managed Deployment to report",
-        )
+        if kind == AUTOSCALER_KIND:
+            raise HTTPException(
+                status_code=404,
+                detail=f"{PRICING_APPLICATION} has no {AUTOSCALER_KIND} deployed",
+            )
+
+        return ArgoCdManagedResource(manifest=json.dumps(_the_pricing_deployment()))
 
     if kind == AUTOSCALER_KIND:
         return _the_autoscaler_of(application)
@@ -1305,6 +1312,38 @@ def _the_deployment_of(application: str) -> dict[str, Any]:
                 REPLICAS_ON_THE_NEWER_SIDE if _is_paused(rollout) else replicas
             ),
             "conditions": [_the_progress_of(rollout)],
+        },
+    }
+
+
+def _the_pricing_deployment() -> dict[str, Any]:
+    """The pricing service's live Deployment: the one pod the tree lists for it, on
+    the newest template, available and not paused.
+
+    Finished at any moment it is asked, because a restart here replaces the pod at
+    once - since when is when that pod came up.
+    """
+    came_up = state.active.pricing_serving_since if state.active is not None else None
+    settled = to_bucket_id(came_up if came_up is not None else _the_deployment_settled_at(None))
+
+    return {
+        "apiVersion": "apps/v1",
+        "kind": DEPLOYMENT_KIND,
+        "metadata": {"name": PRICING_APPLICATION, "namespace": "production"},
+        "spec": {
+            "replicas": _THE_PRICING_SERVICES_REPLICAS,
+            "paused": False,
+            TEMPLATE_FIELD: {
+                SPEC_FIELD: {
+                    CONTAINERS_FIELD: [_a_container_of(PRICING_APPLICATION, A_SETTLED_REVISION)]
+                }
+            },
+        },
+        "status": {
+            "replicas": _THE_PRICING_SERVICES_REPLICAS,
+            "updatedReplicas": _THE_PRICING_SERVICES_REPLICAS,
+            "availableReplicas": _THE_PRICING_SERVICES_REPLICAS,
+            "conditions": [_a_rollout_finished_at(settled)],
         },
     }
 
@@ -1377,15 +1416,7 @@ def _the_progress_of(rollout: PausedRollout | None) -> dict[str, str]:
     been that way, which for a paused rollout is the whole of how alarming it is.
     """
     if rollout is None or rollout.ended_at is not None:
-        settled = to_bucket_id(_the_deployment_settled_at(rollout))
-
-        return {
-            "type": PROGRESSING_CONDITION,
-            "status": _PROGRESSING,
-            "reason": ROLLOUT_COMPLETE_REASON,
-            "lastUpdateTime": settled,
-            "lastTransitionTime": settled,
-        }
+        return _a_rollout_finished_at(to_bucket_id(_the_deployment_settled_at(rollout)))
 
     paused = to_bucket_id(rollout.began_at)
 
@@ -1395,6 +1426,17 @@ def _the_progress_of(rollout: PausedRollout | None) -> dict[str, str]:
         "reason": ROLLOUT_PAUSED_REASON,
         "lastUpdateTime": paused,
         "lastTransitionTime": paused,
+    }
+
+
+def _a_rollout_finished_at(settled: str) -> dict[str, str]:
+    """The condition of a Deployment that finished turning over, and when it did."""
+    return {
+        "type": PROGRESSING_CONDITION,
+        "status": _PROGRESSING,
+        "reason": ROLLOUT_COMPLETE_REASON,
+        "lastUpdateTime": settled,
+        "lastTransitionTime": settled,
     }
 
 

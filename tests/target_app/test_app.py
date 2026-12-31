@@ -1369,10 +1369,21 @@ def test_scaling_the_pricing_service_is_refused(client: TestClient) -> None:
     assert the_replicas_of(client, "io-shop") == the_deployed_replica_count()
 
 
-def test_the_pricing_service_reports_no_managed_deployment(
+def test_the_pricing_service_reports_its_own_one_replica_finished(
     client: TestClient
 ) -> None:
-    assert client.get("/argocd/io-pricing/resource").status_code == 400
+    # Asked with the shop at another size, so that the shop's count would show.
+    scaled(client, "io-shop", "6")
+
+    resource = client.get("/argocd/io-pricing/resource")
+    assert resource.status_code == 200
+
+    deployment = json.loads(resource.json()["manifest"])
+    assert deployment["metadata"]["name"] == "io-pricing"
+    assert deployment["spec"]["replicas"] == 1
+    assert deployment["spec"]["paused"] is False
+    assert deployment["status"]["updatedReplicas"] == 1
+    assert deployment["status"]["availableReplicas"] == 1
 
 
 def test_a_reset_returns_the_deployment_to_the_size_it_is_configured_for(
